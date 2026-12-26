@@ -3,10 +3,10 @@
 #
 # cosmic-session は cosmic-comp を PATH から探すので、PATH で /usr/bin より前にある
 # ~/.local/bin に置くと、こちらが起動される。
-#   - インストール済みの cosmic-comp と同じ版の改造版があれば、それを起動する
+#   - インストール済みの cosmic-comp と同じ版の、動く改造版があれば、それを起動する
 #   - なければ(パッケージ更新の直後など)公式版を起動し、裏で改造版のビルドを依頼する
 #   - ~/.config/cosmic-geometry/disable があれば、常に公式版を起動する
-# 版がずれた改造版は決して起動しない。
+# 版がずれた改造版や、起動できない改造版は決して起動しない。
 
 SYSTEM_COMP="${COSMIC_GEOMETRY_SYSTEM_COMP:-/usr/bin/cosmic-comp}"
 LIB="$HOME/.local/lib/cosmic-geometry"
@@ -23,12 +23,23 @@ installed_version() {
     printf '%s\n' "${v%%-*}"
 }
 
+# 改造版が実際に動くか。版が同じでも、ライブラリの更新(soname の変更)で
+# 起動できなくなることがあり、そのまま exec すると画面が真っ暗になる
+runnable() {
+    [ -x "$1" ] || return 1
+    if command -v timeout >/dev/null 2>&1; then
+        timeout 5 "$1" --version >/dev/null 2>&1
+    else
+        "$1" --version >/dev/null 2>&1
+    fi
+}
+
 if [ ! -e "$CONF/disable" ]; then
     ver="$(installed_version)"
-    if [ -n "$ver" ] && [ -x "$LIB/$ver/cosmic-comp" ]; then
+    if [ -n "$ver" ] && runnable "$LIB/$ver/cosmic-comp"; then
         exec "$LIB/$ver/cosmic-comp" "$@"
     fi
-    # 合う改造版がない: 裏でビルドを始めておく(次のログインから有効)
+    # 合う改造版がない、または動かない: 裏でビルドを始めておく(次のログインから有効)
     if command -v systemctl >/dev/null 2>&1; then
         systemctl --user start --no-block cosmic-geometry-rebuild.service >/dev/null 2>&1 || true
     fi

@@ -63,8 +63,9 @@ set_geometry(toplevel, x, y, width, height)   # since 5
 `cosmic-session` は `cosmic-comp` を PATH から探すので、`/usr/bin` より前にある
 `~/.local/bin/cosmic-comp` にラッパーを置き、次のように振る舞わせています。
 
-1. インストール済みの cosmic-comp と**同じ版**の改造版があれば、それを起動する
-2. なければ(パッケージ更新の直後など)**公式版**を起動し、裏で改造版のビルドを始める
+1. インストール済みの cosmic-comp と**同じ版**で、実際に動く(`--version` が成功する)改造版があれば、それを起動する
+2. なければ(パッケージ更新の直後や、ライブラリの更新で改造版が動かなくなったときなど)**公式版**を起動し、
+   裏で改造版のビルドを始める
 3. `~/.config/cosmic-geometry/disable` があれば、常に公式版を起動する
 
 また `/usr/bin/cosmic-comp` の更新を systemd のユーザーユニットが検知して、

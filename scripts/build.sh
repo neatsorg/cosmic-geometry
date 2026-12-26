@@ -7,7 +7,7 @@
 #   ~/.local/lib/cosmic-geometry/cos-cli
 #
 # 使い方:
-#   build.sh                 インストール済みの版向けにビルド(既にあれば何もしない)
+#   build.sh                 インストール済みの版向けにビルド(動くものが既にあれば何もしない)
 #   build.sh --force         既にあっても作り直す
 #   build.sh --version X.Y.Z 版を指定する
 #   build.sh --auto          systemd から呼ぶとき用(結果をデスクトップ通知する)
@@ -71,8 +71,16 @@ installed_version() {
 # プロセス名が cosmic-comp のままになるよう、版ごとのディレクトリに同じ名前で置く
 target="$LIB/$version/cosmic-comp"
 # 足りないものだけビルドする
-need_comp=1 need_cli=1
-[[ $force == 0 && -x "$target" ]] && need_comp=0
+need_comp=1 need_cli=1 broken=0
+if [[ -x "$target" ]]; then
+    # 版が同じでも、ライブラリの更新(soname の変更)で起動できなくなることがある
+    if ! timeout 5 "$target" --version >/dev/null 2>&1; then
+        broken=1
+        echo "cosmic-geometry: 既存の改造版が起動できないので作り直します: $target"
+    elif [[ $force == 0 ]]; then
+        need_comp=0
+    fi
+fi
 [[ $force == 0 && -x "$LIB/cos-cli" ]] && need_cli=0
 if [[ $need_comp == 0 && $need_cli == 0 ]]; then
     echo "cosmic-geometry: $version 向けの改造版は既にあります: $target"
@@ -125,7 +133,28 @@ awk '
 ' "$src/cosmic-comp/Cargo.toml" > "$src/cosmic-comp/Cargo.toml.new"
 mv "$src/cosmic-comp/Cargo.toml.new" "$src/cosmic-comp/Cargo.toml"
 
+# crates.io の libdisplay-info 0.3 は、ライブラリの libdisplay-info 0.4 以降ではビルドできない。
+# 上流がまだ 0.3 を使っている間は、Arch の公式パッケージと同じ 0.4 対応のフォークに差し替える
+# (https://github.com/pop-os/cosmic-comp/pull/3230)
+DISPLAY_INFO_REPO="https://github.com/PolyMeilex/libdisplay-info-rs"
+DISPLAY_INFO_REV="a2890463af474e4ec3f0037d54d53caba2b9f38b"
+if pkg-config --atleast-version=0.4 libdisplay-info 2>/dev/null \
+    && grep -A2 '^name = "libdisplay-info"$' "$src/cosmic-comp/Cargo.lock" | grep -q '^version = "0\.3\.' \
+    && grep -A2 '^name = "libdisplay-info"$' "$src/cosmic-comp/Cargo.lock" | grep -q '^source = "registry'; then
+    echo "== libdisplay-info を 0.4 対応版に差し替え"
+    awk -v line="libdisplay-info = { git = \"$DISPLAY_INFO_REPO\", rev = \"$DISPLAY_INFO_REV\" }" '
+        BEGIN { sec = "[patch.crates-io]" }
+        { print }
+        $0 == sec { print line; done = 1 }
+        END { if (!done) { print ""; print sec; print line } }
+    ' "$src/cosmic-comp/Cargo.toml" > "$src/cosmic-comp/Cargo.toml.new"
+    mv "$src/cosmic-comp/Cargo.toml.new" "$src/cosmic-comp/Cargo.toml"
+fi
+
 if [[ $need_comp == 1 ]]; then
+    # 古いライブラリを前提にしたビルド結果が使い回されないよう、キャッシュを捨てる
+    [[ $broken == 1 ]] && rm -rf -- "$CACHE/target-cosmic-comp"
+
     # cosmic-comp は rust-toolchain.toml で Rust の版を指定している。
     # RUSTUP_TOOLCHAIN で上書きされていなければ、その版を(なければ)インストールする
     if [[ -z "${RUSTUP_TOOLCHAIN:-}" ]] && command -v rustup >/dev/null 2>&1; then
@@ -138,6 +167,8 @@ if [[ $need_comp == 1 ]]; then
         cd "$src/cosmic-comp"
         CARGO_TARGET_DIR="$CACHE/target-cosmic-comp" nice -n 19 cargo build --release
     ) || fail "cosmic-comp のビルドに失敗しました"
+    timeout 5 "$CACHE/target-cosmic-comp/release/cosmic-comp" --version >/dev/null \
+        || fail "ビルドした cosmic-comp が起動できません"
     install -D -m 755 "$CACHE/target-cosmic-comp/release/cosmic-comp" "$target.tmp"
     mv -f "$target.tmp" "$target"
 
